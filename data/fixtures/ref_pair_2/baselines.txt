@@ -1,0 +1,4 @@
+# 双基准身份册：side  reference_file  身份说明
+# 听边由 data/runs/listen_side.txt 持久化裁定；只跟所听那份改灯。
+alpha reference_alpha.csv 甲份基准（与求解截面一致，听甲应过；乙份在列11行10叠加+0.0200（与甲对不齐格，区别于ref_pair_1））
+beta  reference_beta.csv 乙份基准（乙份在列11行10叠加+0.0200（与甲对不齐格，区别于ref_pair_1）；听乙应灭）

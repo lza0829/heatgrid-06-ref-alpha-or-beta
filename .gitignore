@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node / 前端构建
+node_modules/
+frontend/dist/
+
+# C++ 构建产物（镜像内由 scripts/build_solver.sh 重新构建）
+/build/
+
+# 核心转储与临时文件
+core
+core.*
+*.tmp
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store

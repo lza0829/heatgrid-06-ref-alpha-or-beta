@@ -64,6 +64,9 @@ int main(int argc, char** argv) {
     std::cout << "OK=" << (rep.ok ? 1 : 0) << "\n";
     std::cout << "MAX_ABS_ERR=" << rep.max_abs_err << "\n";
     std::cout << "ERR_CAP=" << rep.err_cap << "\n";
+    std::cout << "ARGMAX_I=" << rep.argmax_i << "\n";
+    std::cout << "ARGMAX_J=" << rep.argmax_j << "\n";
+    std::cout << "OVER_CELLS=" << rep.over_cells << "\n";
     std::cout << "SUMMARY=" << rep.summary << "\n";
     for (const auto& line : rep.lines) {
       std::cout << "LINE=" << line << "\n";

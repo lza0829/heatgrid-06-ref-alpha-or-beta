@@ -52,6 +52,9 @@ struct SolveReport {
   bool ok{false};
   double max_abs_err{0.0};
   double err_cap{1e-3};
+  int argmax_i{-1};  // 最大绝对偏差格的列索引 i
+  int argmax_j{-1};  // 最大绝对偏差格的行索引 j
+  int over_cells{0};  // 绝对偏差超过误差帽的格子数
   int asan_clean{-1};  // -1 unknown, 0 fail, 1 pass
   std::string summary;
   std::vector<std::string> lines;

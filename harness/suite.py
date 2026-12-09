@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(os.environ.get("HEATGRID_ROOT", "/app"))
+ROOT = Path(os.environ.get("HEATGRID_ROOT") or Path(__file__).resolve().parents[1])
 FIX = ROOT / "data" / "fixtures"
 RUNS = ROOT / "data" / "runs"
 SCRIPTS = ROOT / "scripts"
@@ -51,6 +52,9 @@ def _parse_solve_stdout(text: str) -> dict[str, Any]:
     ok = None
     max_err = None
     cap = None
+    argmax_i = None
+    argmax_j = None
+    over_cells = None
     summary = ""
     lines: list[str] = []
     for ln in text.splitlines():
@@ -66,6 +70,21 @@ def _parse_solve_stdout(text: str) -> dict[str, Any]:
                 cap = float(ln.split("=", 1)[1].strip())
             except ValueError:
                 pass
+        elif ln.startswith("ARGMAX_I="):
+            try:
+                argmax_i = int(ln.split("=", 1)[1].strip())
+            except ValueError:
+                pass
+        elif ln.startswith("ARGMAX_J="):
+            try:
+                argmax_j = int(ln.split("=", 1)[1].strip())
+            except ValueError:
+                pass
+        elif ln.startswith("OVER_CELLS="):
+            try:
+                over_cells = int(ln.split("=", 1)[1].strip())
+            except ValueError:
+                pass
         elif ln.startswith("SUMMARY="):
             summary = ln.split("=", 1)[1].strip()
         elif ln.startswith("LINE="):
@@ -74,6 +93,9 @@ def _parse_solve_stdout(text: str) -> dict[str, Any]:
         "ok": ok,
         "max_abs_err": max_err,
         "err_cap": cap,
+        "argmax_i": argmax_i,
+        "argmax_j": argmax_j,
+        "over_cells": over_cells,
         "summary": summary,
         "lines": lines,
     }
@@ -127,6 +149,9 @@ def run_solve(bin_path: Path | None = None) -> dict[str, Any]:
         "ok": ok,
         "max_abs_err": parsed.get("max_abs_err"),
         "err_cap": parsed.get("err_cap") or cap,
+        "argmax_i": parsed.get("argmax_i"),
+        "argmax_j": parsed.get("argmax_j"),
+        "over_cells": parsed.get("over_cells"),
         "table": _profile_table(out_csv),
     }
 
@@ -145,12 +170,21 @@ def _profile_table(csv_path: Path) -> dict[str, Any] | None:
     return {"headers": headers, "rows": [pretty]}
 
 
+def _dual_module():
+    """惰性导入双基准听边模块，避免包内循环导入。"""
+    try:
+        from harness import dual_ref as dr
+    except ImportError:  # 以脚本目录方式直接运行时
+        import dual_ref as dr  # type: ignore
+    return dr
+
+
 def catalog_view() -> dict[str, Any]:
     names = [ln.strip() for ln in _read_text(FIX / "scenario_names.txt").splitlines() if ln.strip()]
     spec = _read_text(FIX / "grid_spec.txt").strip().splitlines()
     lines = names or ["基准场景"]
     lines.extend(spec[:6])
-    return {
+    payload: dict[str, Any] = {
         "title": "场次装载",
         "summary": "当前装载基准热斑场次与格网尺寸",
         "lines": lines,
@@ -160,6 +194,23 @@ def catalog_view() -> dict[str, Any]:
             "rows": [[k, v] for ln in spec if " " in ln for k, v in [ln.split(None, 1)]],
         },
     }
+    # 双基准场次的基准身份与持久化听边，是“帽内过灭”可单独追溯的第一份结果。
+    try:
+        ident = _dual_module().identity_summary()
+        payload["lines"] = lines + ident["lines"]
+        payload["baselines"] = {
+            "listen_side": ident["listen_side"],
+            "listen_cn": ident["listen_cn"],
+            "state_file": ident["state_file"],
+            "fixtures": ident["fixtures"],
+        }
+        payload["summary"] = (
+            f"当前装载基准热斑场次；双基准听边＝{ident['listen_cn']}"
+            f"（{ident['listen_side']}），在册双基准场次 {len(ident['fixtures'])} 个"
+        )
+    except Exception as exc:  # 身份册缺失不应拖垮单基准装载页
+        payload["lines"] = lines + [f"双基准身份册未装载：{exc}"]
+    return payload
 
 
 def error_view() -> dict[str, Any]:
@@ -172,12 +223,37 @@ def error_view() -> dict[str, Any]:
         f"误差帽 {cap}",
     ]
     lines.extend(result.get("lines") or [])
-    return {
+    payload: dict[str, Any] = {
         "title": "帽内校核",
         "summary": "误差压在帽内" if ok else "误差超帽或求解未完成",
         "lines": lines[:10],
         "ok": ok,
     }
+    # 双基准场次的帽内裁定与所听边一致：叙述可单独解释过灭，且不被另一份基准改灯。
+    try:
+        dr = _dual_module()
+        dual = dr.dual_ref_view()
+        payload["dual"] = dual.get("dual")
+        payload["listen"] = dual.get("listen")
+        cap_lines = list(payload["lines"])
+        cap_lines.append(
+            f"双基准听边 {dual['listen']['cn']}({dual['listen']['side']})："
+            + "；".join(
+                f"{m['fixture']} 帽内{m['authoritative_lamp_cn']}"
+                for m in dual["dual"]["matrix"]
+            )
+        )
+        for f in dual["dual"]["fixtures"]:
+            cap_lines.append(f"· {f['narrative'][2]}")
+        payload["lines"] = cap_lines[:16]
+        payload["summary"] = (
+            ("单基准主场次误差压在帽内；" if ok else "单基准主场次误差超帽；")
+            + f"双基准按听{dual['listen']['cn']}裁定："
+            + "、".join(f"{m['fixture']}{m['authoritative_lamp_cn']}" for m in dual["dual"]["matrix"])
+        )
+    except Exception as exc:
+        payload["lines"] = list(payload["lines"]) + [f"双基准帽内叙述未生成：{exc}"]
+    return payload
 
 
 def boundary_view() -> dict[str, Any]:
@@ -233,26 +309,42 @@ def asan_view() -> dict[str, Any]:
     RUNS.mkdir(parents=True, exist_ok=True)
     log = RUNS / "asan.log"
     script = SCRIPTS / "run_asan.sh"
-    proc = subprocess.run(
+    # 新进程组启动：超时时 killpg 连 run_asan.sh → run_solve.sh → heat_solve
+    # 一并清掉，避免 ASan 信号风暴留下孤儿进程持续空转刷日志。
+    proc = subprocess.Popen(
         ["bash", str(script)],
         cwd=str(ROOT),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=180,
+        start_new_session=True,
     )
-    blob = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    timed_out = False
+    stdout = stderr = ""
+    try:
+        stdout, stderr = proc.communicate(timeout=200)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = proc.communicate()
+    blob = (stdout or "") + "\n" + (stderr or "")
     if log.exists():
         blob += "\n" + log.read_text(encoding="utf-8", errors="replace")
     dirty = bool(
         re.search(
-            r"ERROR: AddressSanitizer|heap-buffer-overflow|use-after-free|LeakSanitizer",
+            r"ERROR: AddressSanitizer|DEADLYSIGNAL|heap-buffer-overflow|use-after-free|LeakSanitizer",
             blob,
             re.I,
         )
     )
-    clean_mark = "ASAN_CLEAN=1" in (proc.stdout or "")
-    ok = (not dirty) and (proc.returncode == 0 or clean_mark)
+    clean_mark = "ASAN_CLEAN=1" in (stdout or "")
+    ok = (not dirty) and (proc.returncode == 0 or clean_mark) and not timed_out
     lines = [ln for ln in blob.splitlines() if ln.strip()][-10:]
+    if timed_out:
+        lines.append("访存巡检超时：已终止整个进程组，本次判定未通过")
     if clean_mark:
         lines.append("内存体检标记：干净")
     return {
@@ -282,6 +374,16 @@ def dual_slot_view() -> dict[str, Any]:
     return ds.run_dual(a, b)
 
 
+def dual_ref_view(side: str | None = None) -> dict[str, Any]:
+    """双基准听边页：身份册 + 相对所听基准的偏差叙述 + 甲乙灯矩阵。"""
+    return _dual_module().dual_ref_view(side)
+
+
+def set_dual_listen_view(side: str) -> dict[str, Any]:
+    """换面：持久化听边后重跑两对双基准，灯色随同一听边对调。"""
+    return _dual_module().set_listen_side(side)
+
+
 def batch_fields_view() -> dict[str, Any]:
     script = SCRIPTS / "run_batch_fields.sh"
     target = FIX / "batch_two_good_one_bad"
@@ -308,17 +410,48 @@ def suite_view() -> dict[str, Any]:
     bc = boundary_view()
     src = sources_view()
     mem = asan_view()
+    # 通关并表的双基准行与帽内必须是同一条听边、同一份裁定。
+    dual = None
+    dual_ok = False
+    dual_error = ""
+    try:
+        dual = _dual_module().dual_ref_view()
+        dual_ok = bool(dual.get("ok"))
+    except Exception as exc:  # 双基准核验缺失时并表不得冒充齐全
+        dual_error = str(exc)
     checks = [
         ("场次装载", bool(grid.get("ok"))),
         ("截面读数", bool(profile.get("ok"))),
         ("帽内校核", bool(err.get("ok"))),
+        ("双基准听边", dual_ok),
         ("边壁设定", bool(bc.get("ok"))),
         ("热斑清单", bool(src.get("ok"))),
         ("访存巡检", bool(mem.get("ok"))),
     ]
     ok = all(v for _, v in checks)
     lines = [f"{name} · {'过关' if v else '未过'}" for name, v in checks]
-    return {
+    if dual is not None:
+        lines.append(
+            f"听边身份 · {dual['listen']['cn']}({dual['listen']['side']})："
+            + "、".join(
+                f"{m['fixture']}听{m['listen_cn']}灯{m['authoritative_lamp_cn']}"
+                for m in dual["dual"]["matrix"]
+            )
+        )
+    elif dual_error:
+        lines.append(f"双基准听边 · 未过（{dual_error}）")
+    if ok:
+        report = (
+            "单基准场次误差压在帽内、访存巡检干净；双基准两场次按同一听边"
+            f"（{dual['listen']['cn'] if dual else '—'}）裁定，帽内灯色与本并表一致，"
+            "另一份基准未单独改灯；边壁与热斑页与并表一致。"
+        )
+    else:
+        report = (
+            "帽内校核、双基准听边、访存巡检、边壁与热斑须同时过关，缺一则并表未齐；"
+            "双基准灯色必须与持久化听边所指基准一致。"
+        )
+    payload: dict[str, Any] = {
         "title": "通关并表",
         "summary": "各步并表均过关" if ok else "并表未齐，尚有未过项",
         "lines": lines,
@@ -327,10 +460,13 @@ def suite_view() -> dict[str, Any]:
             "headers": ["步骤", "结果"],
             "rows": [[n, "过关" if v else "未过"] for n, v in checks],
         },
-        "report": "误差压在帽内且访存巡检干净，边壁与热斑页与并表一致。"
-        if ok
-        else "帽内校核、访存巡检、边壁与热斑须同时过关，缺一则并表未齐。",
+        "report": report,
     }
+    if dual is not None:
+        payload["listen"] = dual.get("listen")
+        payload["dual"] = dual.get("dual")
+        payload["dual_table"] = dual.get("table")
+    return payload
 
 
 def guide_view() -> dict[str, Any]:

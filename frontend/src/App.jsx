@@ -16,6 +16,7 @@ const STEPS = [
   ["/", "场次装载"],
   ["/slice", "截面读数"],
   ["/cap", "帽内校核"],
+  ["/dual", "双基准听边"],
   ["/walls", "边壁设定"],
   ["/spots", "热斑清单"],
   ["/sanitize", "访存巡检"],
@@ -131,6 +132,136 @@ function CapPage() {
   return <Sheet title="帽内校核" data={data} err={err} busy={busy} onReload={load} />;
 }
 
+function DualPage() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      setData(await api("/api/listen"));
+    } catch (e) {
+      setErr(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const switchSide = async (side) => {
+    setBusy(true);
+    setErr("");
+    try {
+      setData(await api("/api/listen", { method: "POST", body: JSON.stringify({ side }) }));
+    } catch (e) {
+      setErr(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const current = data?.listen?.side;
+  const fixtures = data?.dual?.fixtures || [];
+  return (
+    <article className="sheet">
+      <div className="sheet-head">
+        <h1>{data?.title || "双基准听边"}</h1>
+        {data?.ok === true && <span className="verdict pass">所听边权威灯全过</span>}
+        {data?.ok === false && data && <span className="verdict fail">所听边有灭灯</span>}
+      </div>
+      {err && <p className="fault">{err}</p>}
+      <p className="lead">{data?.summary || (busy ? "正在取数…" : "尚未取数")}</p>
+
+      <div className="side-bar" role="group" aria-label="听边换面">
+        <span className="side-bar-label">持久化听边</span>
+        <button
+          type="button"
+          className={`side-btn${current === "alpha" ? " active" : ""}`}
+          disabled={busy}
+          onClick={() => switchSide("alpha")}
+        >
+          听甲 · alpha
+        </button>
+        <button
+          type="button"
+          className={`side-btn${current === "beta" ? " active" : ""}`}
+          disabled={busy}
+          onClick={() => switchSide("beta")}
+        >
+          听乙 · beta
+        </button>
+        <button type="button" className="ghost" disabled={busy} onClick={load}>
+          {busy ? "读取中…" : "重新读取"}
+        </button>
+      </div>
+
+      {!!fixtures.length && (
+        <div className="identity-cards">
+          {fixtures.map((f) => (
+            <div className="identity-card" key={f.fixture}>
+              <p className="identity-title">{f.fixture}</p>
+              <p>
+                甲份 <code>{f.baselines.alpha.file}</code>
+                <span className="sha">sha256:{f.baselines.alpha.sha256.slice(0, 12)}</span>
+              </p>
+              <p>
+                乙份 <code>{f.baselines.beta.file}</code>
+                <span className="sha">sha256:{f.baselines.beta.sha256.slice(0, 12)}</span>
+              </p>
+              <p className={`lamp-line ${f.lamp === "PASS" ? "pass-text" : "fail-text"}`}>
+                权威灯（听{f.listen_cn}）：{f.lamp_cn} {f.lamp}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!!data?.lines?.length && (
+        <ol className="facts">
+          {data.lines.map((line, i) => (
+            <li key={i}>
+              <span className="idx">{String(i + 1).padStart(2, "0")}</span>
+              <span>{line}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {data?.table?.headers && (
+        <table className="grid-table">
+          <thead>
+            <tr>
+              {data.table.headers.map((h) => (
+                <th key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(data.table.rows || []).map((row, i) => (
+              <tr key={i}>
+                {row.map((cell, j) => (
+                  <td key={j}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="actions">
+        <p className="hint">
+          换面写入 data/runs/listen_side.txt；冷启新进程仍认同一基准身份，两对双基准的过灭随同一听边对调，
+          未听的另一份基准只作对照、不得单独改灯。
+        </p>
+      </div>
+    </article>
+  );
+}
+
 function WallsPage() {
   const { data, err, busy, load } = usePage("/api/boundary");
   return <Sheet title="边壁设定" data={data} err={err} busy={busy} onReload={load} />;
@@ -200,6 +331,7 @@ export default function App() {
           <Route path="/" element={<LoadPage />} />
           <Route path="/slice" element={<SlicePage />} />
           <Route path="/cap" element={<CapPage />} />
+          <Route path="/dual" element={<DualPage />} />
           <Route path="/walls" element={<WallsPage />} />
           <Route path="/spots" element={<SpotsPage />} />
           <Route path="/sanitize" element={<SanitizePage />} />

@@ -1,5 +1,6 @@
 """
-热格控制面：只回 title/summary/lines/table/report/ok，禁止把原始结构包甩给页面。
+热格控制面：只回 title/summary/lines/table/report/ok 与双基准可核结果块，
+禁止把原始结构包甩给页面。
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from harness import suite
 
@@ -18,6 +20,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 除页面常规字段外，双基准核验需要对外交出的两份可核结果：
+# baselines=场次装载上的基准身份；dual=相对所听基准的偏差叙述与灯矩阵。
+_EXTRA_KEYS = ("baselines", "listen", "dual", "dual_table")
 
 
 def ui_only(payload: dict) -> dict:
@@ -32,7 +38,14 @@ def ui_only(payload: dict) -> dict:
         out["report"] = payload["report"]
     if "ok" in payload:
         out["ok"] = bool(payload["ok"])
+    for key in _EXTRA_KEYS:
+        if payload.get(key) is not None:
+            out[key] = payload[key]
     return out
+
+
+class ListenBody(BaseModel):
+    side: str
 
 
 @app.get("/api/health")
@@ -90,6 +103,18 @@ def api_dual():
 @app.post("/api/batch")
 def api_batch():
     return ui_only(suite.batch_fields_view())
+
+
+@app.get("/api/listen")
+def api_listen_get():
+    """双基准听边现状：基准身份 + 偏差叙述 + 甲乙灯矩阵（不换面）。"""
+    return ui_only(suite.dual_ref_view())
+
+
+@app.post("/api/listen")
+def api_listen_set(body: ListenBody):
+    """听边换面：持久化 alpha(甲)/beta(乙)，两对双基准过灭随之对调。"""
+    return ui_only(suite.set_dual_listen_view(body.side))
 
 
 @app.get("/api/guide")
